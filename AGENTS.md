@@ -91,3 +91,15 @@ Checking saved PDFs: `pdftotext -bbox out.pdf -` gives word boxes in shown-page 
 - Later (from the plan): filling existing form fields, OCR (tesseract is installed), opening
   password-locked PDFs, recovery copies, PDF annotations (comments), signatures, thumbnails
   showing unsaved overlays.
+
+## Releases
+
+- `v0.1.0` (2026-12-26, commit 1020b39): GitHub release with `pdf_editor-0.1.0.zip` (6.8 MB, from
+  `bash gradlew :app:distZip` → `app/build/distributions/`; PDFBox jars included, needs Java 17+,
+  LibreOffice, poppler-utils). Version is set in `app/build.gradle.kts` (`version = "0.1.0"`).
+  Zip only, no installer: the user is testing by hand first. Plan for 0.1.1: their fixes plus a
+  `.deb` made with `jpackage` (JDK 21 here; `dpkg-deb` and `fakeroot` installed). Still to ask:
+  use the system Java (small .deb) or bundle a runtime (~50 MB).
+- This PC: `install-desktop.sh` was run (menu entry starts `app/build/install/pdf_editor/bin/pdf_editor`)
+  and pdf_editor is the default app for PDFs (`~/.config/mimeapps.list`; before it was Evince).
+  Rerun `install-desktop.sh` after code changes.
