@@ -128,8 +128,9 @@ page, saves and reads back with the same pages. Fixed on the way (in v0.1.1):
   overrides the folder, for trying an unpacked package). Depends: default-jre, libpdfbox2-java,
   libreoffice-writer/calc/impress/draw, poppler-utils, fontconfig, fonts-liberation(2).
   Release files: the .deb and `pdf_editor-<version>.zip` (`:app:distZip`). `release/` is not in git.
-  Checked: contents, desktop-file-validate, the unpacked program opens a PDF. Not yet installed
-  with apt on either PC.
-- This PC: `install-desktop.sh` was run (menu entry starts `app/build/install/pdf_editor/bin/pdf_editor`)
-  and pdf_editor is the default app for PDFs (`~/.config/mimeapps.list`; before it was Evince).
-  Rerun `install-desktop.sh` after code changes.
+  Checked: contents, desktop-file-validate, the unpacked program opens a PDF.
+- This PC (Ryzen 9): the 0.1.1 .deb is installed with apt (2026-12-26); the `install-desktop.sh` entry in
+  `~/.local/share/applications` was removed so the installed one is used. pdf_editor is the default
+  app for PDFs (`~/.config/mimeapps.list`; before it was Evince). To try code changes in the menu,
+  either rebuild and reinstall the .deb or run `install-desktop.sh` again (its entry wins over the .deb's).
+  The Ryzen 7 does not have it yet.
