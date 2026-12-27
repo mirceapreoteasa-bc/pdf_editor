@@ -32,6 +32,18 @@ pictures.
   png / jpg / tif (one per page), svg, eps, ps, html.
 - **Convert files**: many files at once, to PDF or from PDF.
 
+## Install (Ubuntu 24.04)
+
+Download `pdf-editor_<version>_all.deb` from the
+[latest release](https://github.com/mirceapreoteasa-bc/pdf_editor/releases/latest), then:
+
+```bash
+sudo apt install ./pdf-editor_0.1.1_all.deb
+```
+
+apt also installs what it needs (Java, PDFBox, LibreOffice, poppler-utils) when missing.
+It appears in the app menu as **pdf_editor**. Remove it with `sudo apt remove pdf-editor`.
+
 ## Build and run
 
 Ubuntu 24.04 packages:
@@ -43,7 +55,8 @@ sudo apt install openjdk-21-jdk libpdfbox2-java libreoffice poppler-utils
 ```bash
 bash gradlew :app:run                 # start it
 bash gradlew test                     # all tests (ods-core, pdf-core, app)
-./install-desktop.sh                  # put it in the app menu and in "Open with"
+./install-desktop.sh                  # put this build in the app menu and in "Open with"
+bash packaging/build-deb.sh           # release/pdf-editor_<version>_all.deb
 ```
 
 The window test (`app` module) needs a screen; it is skipped without one.

@@ -7,3 +7,5 @@ build/
 .~lock.*#
 # local facts: kept out of git
 AGENTS.local.md
+# built installers and zips are published as GitHub release files, not versioned
+/release/

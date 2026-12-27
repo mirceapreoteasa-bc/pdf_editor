@@ -15,6 +15,7 @@ Exec="$BIN" %f
 Icon=application-pdf
 Terminal=false
 Categories=Office;Viewer;
+StartupWMClass=org-pdfeditor-app-MainKt
 MimeType=application/pdf;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;text/markdown;
 DESK
 update-desktop-database ~/.local/share/applications 2>/dev/null || true

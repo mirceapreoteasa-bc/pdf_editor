@@ -102,7 +102,7 @@ Checking saved PDFs: `pdftotext -bbox out.pdf -` gives word boxes in shown-page 
 400 PDFs from this PC's technical folders (forest knowledge, VRI, Sunshine Coast, BCIT, Toyota
 manuals; 52 locked with an owner password, 66 with form fields, 22 scanned, 14 with turned
 pages, up to 401 MB / 1 475 pages): every one opens, takes text and white-out on its first and last
-page, saves and reads back with the same pages. Fixed on the way (not yet released):
+page, saves and reads back with the same pages. Fixed on the way (in v0.1.1):
 - Out of memory on the 401 MB textbook: `PdfSession` read whole files into memory (twice). Now
   `loadFile` (PDFBox mixed memory, scratch in the session's `workDir`), Undo copies of page
   changes are files (at most 3 GB together), Save streams to `.name.part`. The textbook opens in
@@ -119,9 +119,17 @@ page, saves and reads back with the same pages. Fixed on the way (not yet releas
 - `v0.1.0` (2026-12-26, commit 1020b39): GitHub release with `pdf_editor-0.1.0.zip` (6.8 MB, from
   `bash gradlew :app:distZip` → `app/build/distributions/`; PDFBox jars included, needs Java 17+,
   LibreOffice, poppler-utils). Version is set in `app/build.gradle.kts` (`version = "0.1.0"`).
-  Zip only, no installer: the user is testing by hand first. Plan for 0.1.1: their fixes plus a
-  `.deb` made with `jpackage` (JDK 21 here; `dpkg-deb` and `fakeroot` installed). Still to ask:
-  use the system Java (small .deb) or bundle a runtime (~50 MB).
+  Zip only, no installer.
+- `v0.1.1` (2026-12-26): the real-PDF fixes (big files, thumbnails, export limits) and the first
+  `.deb`: `bash packaging/build-deb.sh` → `release/pdf-editor_<version>_all.deb` (package name
+  `pdf-editor`: Debian names allow no `_`). Architecture all, uses the system Java (the user chose
+  this over a bundled runtime) and Ubuntu's PDFBox: only our jars + Kotlin go in
+  `/usr/share/pdf_editor/lib`; `/usr/bin/pdf_editor` sets the class path (`PDF_EDITOR_HOME`
+  overrides the folder, for trying an unpacked package). Depends: default-jre, libpdfbox2-java,
+  libreoffice-writer/calc/impress/draw, poppler-utils, fontconfig, fonts-liberation(2).
+  Release files: the .deb and `pdf_editor-<version>.zip` (`:app:distZip`). `release/` is not in git.
+  Checked: contents, desktop-file-validate, the unpacked program opens a PDF. Not yet installed
+  with apt on either PC.
 - This PC: `install-desktop.sh` was run (menu entry starts `app/build/install/pdf_editor/bin/pdf_editor`)
   and pdf_editor is the default app for PDFs (`~/.config/mimeapps.list`; before it was Evince).
   Rerun `install-desktop.sh` after code changes.

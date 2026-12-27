@@ -20,7 +20,13 @@ saving, exporting to other formats, and what to do when something goes wrong.
 
 ## Start it
 
-From the project folder:
+Installed from the `.deb` (from the GitHub releases page:
+`sudo apt install ./pdf-editor_0.1.1_all.deb`): start **pdf_editor** from the app menu, or
+right-click a PDF → **Open with** → pdf_editor. In a terminal: `pdf_editor some.pdf`.
+To make it open PDFs by double-click: right-click a PDF → Properties → Open With → pdf_editor →
+Set as default.
+
+From the project folder (without installing):
 
 ```bash
 bash gradlew :app:run
@@ -35,7 +41,8 @@ app/build/install/pdf_editor/bin/pdf_editor some.pdf
 
 `./install-desktop.sh` builds it and adds **pdf_editor** to the Ubuntu app menu and to
 **Open with** in the file manager. To take it out again, delete
-`~/.local/share/applications/pdf_editor.desktop`.
+`~/.local/share/applications/pdf_editor.desktop`. That entry wins over the one the `.deb`
+installs: delete it to use the installed program instead of the project's build.
 
 Needs: Java 17 or newer, `libpdfbox2-java`, LibreOffice and `poppler-utils` (all Ubuntu
 packages).
