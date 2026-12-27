@@ -1,0 +1,9 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+# LibreOffice lock files
+.~lock.*#
+# local facts: kept out of git
+AGENTS.local.md
