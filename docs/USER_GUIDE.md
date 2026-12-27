@@ -112,7 +112,8 @@ Text boxes stay editable until the file is saved. Saving writes them into the pa
 - **Line**, **Arrow**: drag from one end to the other.
 - **Rectangle**, **Ellipse**: drag the box. **Fill** colours the inside.
 - **White-out**: drag over what should disappear; it is covered with white. Then write on it
-  with **Text**.
+  with **Text**. It only covers: the words underneath are still in the file, and searching
+  or copying text from the PDF still finds them. Do not use it to hide private information.
 - **Picture** / **Insert picture…**: pick a picture file, then drag the rectangle it goes in
   (it keeps its shape), or click to put it at its own size. Shift while resizing a picture
   lets it change shape.
@@ -175,6 +176,10 @@ into the page first (they can no longer be moved after that).
 
 Unsaved text boxes and drawings are part of what is exported.
 
+Big PDFs: the "looks like the PDF", slides and web page exports take about a minute or more for
+every 100 pages (the app asks first above 60 pages). To go faster, save only the pages you need
+as a new PDF (Pages ▾) and export that.
+
 Scanned PDFs are pictures of pages: they have no text to export (reading the text out of the
 pictures is planned for later).
 
@@ -217,7 +222,8 @@ lot of the existing text:
 - **"soffice is not installed"**: `sudo apt install libreoffice`.
 - **"pdftotext / pdftoppm is not installed"**: `sudo apt install poppler-utils`.
 - **The program does not start, missing PDFBox**: `sudo apt install libpdfbox2-java`.
-- **A conversion takes very long**: LibreOffice is stopped after 5 minutes.
+- **A conversion takes very long**: it is stopped after 5 minutes, or 3 seconds a page for big
+  PDFs.
 - **"This PDF is locked with a password"**: locked PDFs are not supported yet. PDFs that only
   forbid changes (no password needed to open) open fine and are saved without the lock.
 - **The saved file looks wrong**: the original is in `name.pdf.bak` next to it.

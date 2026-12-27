@@ -3,6 +3,7 @@ package org.pdfeditor.app
 import org.apache.pdfbox.printing.PDFPageable
 import org.pdfeditor.core.Box
 import org.pdfeditor.core.Convert
+import org.pdfeditor.core.ExportFormat
 import org.pdfeditor.core.Overlay
 import org.pdfeditor.core.PageRanges
 import org.pdfeditor.core.PdfSession
@@ -456,7 +457,14 @@ class MainWindow : JFrame("pdf_editor"), PageHost {
 
     fun openFile(f: File) {
         if (!f.isFile) { Ui.error(this, "${f.path} was not found."); return }
-        val isPdf = Convert.ext(f) == "pdf" || f.inputStream().use { String(it.readNBytes(5), Charsets.ISO_8859_1) == "%PDF-" }
+        // a PDF may have a few bytes before %PDF-; look in the first 1 KB
+        val head = f.inputStream().use { String(it.readNBytes(1024), Charsets.ISO_8859_1) }
+        val isPdf = head.contains("%PDF-")
+        if (!isPdf && Convert.ext(f) == "pdf") {
+            val kind = if (head.trimStart().startsWith("<", true)) "a web page (HTML)" else "some other kind of file"
+            Ui.error(this, "${f.name} is named .pdf but it is not a PDF inside: it is $kind.")
+            return
+        }
         busy(if (isPdf) "Opening ${f.name}…" else "Turning ${f.name} into a PDF (LibreOffice)…", {
             if (isPdf) PdfSession.open(f) else PdfSession.fromBytes(Convert.toPdf(f), f.nameWithoutExtension + ".pdf (from ${f.name})")
         }) { s ->
@@ -508,13 +516,19 @@ class MainWindow : JFrame("pdf_editor"), PageHost {
     private fun flattenedTemp(s: PdfSession): File {
         val dir = Convert.tempDir()
         val f = File(dir, (s.file?.nameWithoutExtension ?: s.title.substringBefore(".pdf")) + ".pdf")
-        f.writeBytes(synchronized(s) { s.flattened() })
+        synchronized(s) { s.flattenedTo(f) }
         return f
     }
 
     private fun export() {
         val s = session ?: return
         val (fmt, dpi) = chooseExport(this) ?: return
+        val slow = fmt.name.endsWith("_LAYOUT") || fmt in setOf(ExportFormat.ODG, ExportFormat.ODP, ExportFormat.PPTX, ExportFormat.HTML)
+        if (slow && s.pageCount > 60) {
+            val mins = maxOf(1, s.pageCount / 100)
+            if (Ui.ask(this, "Export", "LibreOffice / poppler take about a minute or more for every 100 pages of this kind of export, so ${s.pageCount} pages may take ${mins}+ minutes. Tip: Pages ▾ → Save some pages as a new PDF, and export that.",
+                    listOf("Export", "Cancel")) != 0) return
+        }
         val base = s.file ?: importedFrom ?: File(Prefs.lastDir, "document.pdf")
         val out = Files.save(this, "Export as ${fmt.label}", File(base.parentFile, base.nameWithoutExtension + "." + fmt.ext), fmt.ext) ?: return
         busy("Exporting ${out.name}…", {
@@ -535,7 +549,10 @@ class MainWindow : JFrame("pdf_editor"), PageHost {
 
     private fun print() {
         val s = session ?: return
-        busy("Getting ready to print…", { PdfSession.load(synchronized(s) { s.flattened() }) }) { doc ->
+        busy("Getting ready to print…", {
+            val tmp = flattenedTemp(s)
+            PdfSession.loadFile(tmp).also { tmp.delete(); tmp.parentFile.delete() } // Linux: the document keeps reading it
+        }) { doc ->
             val job = PrinterJob.getPrinterJob()
             job.jobName = s.file?.name ?: s.title
             job.setPageable(PDFPageable(doc))
@@ -652,6 +669,7 @@ class MainWindow : JFrame("pdf_editor"), PageHost {
 
     private fun exit() {
         if (!confirmDiscard()) return
+        session?.let { s -> try { synchronized(s) { s.close() } } catch (_: Exception) {} }
         dispose()
         System.exit(0)
     }

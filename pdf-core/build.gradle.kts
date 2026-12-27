@@ -25,5 +25,5 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    maxHeapSize = "1g"
+    maxHeapSize = "2g"
 }

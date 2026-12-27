@@ -69,6 +69,11 @@ object Convert {
     val openableExts get() = setOf("pdf") + officeExts + odsCoreExts + imageExts
 
     var timeoutSeconds = 300L
+    /** Longer limit while converting a big PDF (3 s a page); set by [fromPdf] for its own thread. */
+    private val limit = ThreadLocal<Long?>()
+
+    /** Seconds a conversion of a PDF of [pages] pages may take. */
+    fun limitFor(pages: Int) = maxOf(timeoutSeconds, pages * 3L)
 
     private val cacheDir: File by lazy {
         File(System.getProperty("user.home"), ".cache/pdf_editor").apply { mkdirs() }
@@ -149,6 +154,8 @@ object Convert {
      */
     fun fromPdf(pdf: File, format: ExportFormat, out: File, dpi: Int = 150): List<File> {
         val dir = tempDir()
+        val pages = pageCount(pdf)
+        limit.set(limitFor(pages))
         try {
             val base = out.nameWithoutExtension
             val outDir = out.absoluteFile.parentFile
@@ -192,8 +199,7 @@ object Convert {
                     numbered(dir, outDir, base, format.ext)
                 }
                 ExportFormat.SVG, ExportFormat.EPS -> {
-                    val n = pageCount(pdf)
-                    for (i in 1..n) {
+                    for (i in 1..pages) {
                         val f = File(dir, "p-$i.${format.ext}")
                         run(listOf("pdftocairo", "-${format.ext}", "-f", "$i", "-l", "$i", pdf.path, f.path), dir)
                     }
@@ -213,11 +219,12 @@ object Convert {
                 }
             }
         } finally {
+            limit.remove()
             dir.deleteRecursively()
         }
     }
 
-    fun pageCount(pdf: File): Int = PdfSession.load(pdf.readBytes()).use { it.numberOfPages }
+    fun pageCount(pdf: File): Int = PdfSession.loadFile(pdf).use { it.numberOfPages }
 
     /** Files made as p-1.x, p-01.x, ... moved to outDir as base-1.x, base-2.x, ... (one page: base.x). */
     private fun numbered(dir: File, outDir: File, base: String, ext: String): List<File> {
@@ -290,9 +297,10 @@ object Convert {
         }
         val out = StringBuilder()
         val reader = Thread { out.append(p.inputStream.bufferedReader().readText()) }.apply { isDaemon = true; start() }
-        if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        val seconds = limit.get() ?: timeoutSeconds
+        if (!p.waitFor(seconds, TimeUnit.SECONDS)) {
             p.destroyForcibly()
-            throw ConvertException("${cmd[0]} took longer than $timeoutSeconds seconds and was stopped")
+            throw ConvertException("${cmd[0]} took longer than ${seconds / 60} minutes and was stopped")
         }
         reader.join(2000)
         if (p.exitValue() != 0) throw ConvertException("${cmd[0]} failed: ${out.toString().trim().take(400)}")

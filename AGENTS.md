@@ -58,6 +58,11 @@ bash gradlew :app:run --args="/path/file.pdf"
 bash gradlew :app:installDist                     # app/build/install/pdf_editor/bin/pdf_editor
 ```
 
+Real PDFs (never changed; copies go to REAL_OUT, only those with problems are kept):
+`REAL_PDFS=list.txt REAL_OUT=dir [REAL_EXPORT=n] bash gradlew --offline :pdf-core:test --tests '*RealPdfsTest*'`
+writes `report.tsv`. White-out does not remove the words under it, so `pdftotext` can mix them
+with ours on the same line: the test looks only for its marker word.
+
 `WindowTest` drives the real window with made-up mouse events (does not move the real mouse);
 it needs `DISPLAY` and is skipped without it. Pictures of the window can be made without a
 screen grab by painting `rootPane` into a `BufferedImage` (see `WindowTest.shot`).
@@ -91,6 +96,23 @@ Checking saved PDFs: `pdftotext -bbox out.pdf -` gives word boxes in shown-page 
 - Later (from the plan): filling existing form fields, OCR (tesseract is installed), opening
   password-locked PDFs, recovery copies, PDF annotations (comments), signatures, thumbnails
   showing unsaved overlays.
+
+## Tried on real PDFs (2026-12-26, after v0.1.0)
+
+400 PDFs from this PC's technical folders (forest knowledge, VRI, Sunshine Coast, BCIT, Toyota
+manuals; 52 locked with an owner password, 66 with form fields, 22 scanned, 14 with turned
+pages, up to 401 MB / 1 475 pages): every one opens, takes text and white-out on its first and last
+page, saves and reads back with the same pages. Fixed on the way (not yet released):
+- Out of memory on the 401 MB textbook: `PdfSession` read whole files into memory (twice). Now
+  `loadFile` (PDFBox mixed memory, scratch in the session's `workDir`), Undo copies of page
+  changes are files (at most 3 GB together), Save streams to `.name.part`. The textbook opens in
+  the window in under 10 s, ~1 GB.
+- The window froze on it: the thumbnail list measured all 1 475 cells (each waiting for the
+  render lock). Now one fixed cell height, page shapes read once; very tall pages drawn narrower.
+- Big exports: LibreOffice's PDF import takes ~1 min per 100 pages, `pdftohtml` longer; the 300 s
+  limit stopped them. Now the limit is 3 s a page (at least 300 s), and Export warns above 60 pages.
+  Not yet tried again on the 746-page file.
+- A web page saved as `.pdf` now gets a plain message instead of PDFBox's.
 
 ## Releases
 

@@ -12,12 +12,16 @@ import java.nio.file.StandardCopyOption
  * An open PDF: the document (pages can be deleted, moved, rotated, added), the overlays drawn
  * on it, Undo / Redo, and saving.
  *
- * The document is read from bytes, never kept open on the file, so Save can overwrite the
- * file it came from. Overlays are written into the pages only in the saved copy ([flattened]);
- * after a save the document is read again from what was written.
+ * The document is read from a file and only the parts in use are kept in memory, so PDFs of
+ * hundreds of MB open. Save writes a new file next to the target and moves it into place;
+ * on Linux the document still reading the old file keeps doing so until it is read again
+ * from the new one. Overlays are written into the pages only in the saved copy ([flattenedTo]).
+ * Copies for Undo of page changes, and scratch space, are files in [workDir].
  */
-class PdfSession private constructor(bytes: ByteArray, file: File?, val title: String) {
-    var doc: PDDocument = load(bytes); private set
+class PdfSession private constructor(source: File, file: File?, val title: String) {
+    /** Temporary files of this session (Undo copies, scratch); deleted by [close]. */
+    val workDir: File = newWorkDir()
+    var doc: PDDocument = loadFile(source, workDir); private set
     /** The file Save writes to; null for a document that has none yet (made from another kind of file). */
     var file: File? = file; private set
     var overlays: List<Overlay> = emptyList(); private set
@@ -27,9 +31,10 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
     /** Bumped when the pages themselves changed (the screen must render them again). */
     var pagesVersion = 0; private set
 
-    private class Step(val overlays: List<Overlay>, val docBytes: ByteArray?, val changed: Boolean)
+    private class Step(val overlays: List<Overlay>, val docFile: File?, val changed: Boolean)
     private val undo = ArrayDeque<Step>()
     private val redo = ArrayDeque<Step>()
+    private var tempCount = 0
 
     val pageCount get() = doc.numberOfPages
     fun space(page: Int) = PageSpace(doc.getPage(page))
@@ -38,18 +43,47 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
 
     companion object {
         const val UNDO_STEPS = 50
+        /** Undo copies of the whole document may use this much disk together; older steps are dropped. */
+        const val UNDO_DISK = 3_000_000_000L
+        /** Parts of a document kept in memory before PDFBox uses scratch files. */
+        private const val MEMORY = 200L * 1024 * 1024
 
-        fun open(file: File): PdfSession = PdfSession(file.readBytes(), file, file.name)
+        private val cacheDir: File get() = File(System.getProperty("user.home"), ".cache/pdf_editor").apply { mkdirs() }
+
+        private fun newWorkDir(): File {
+            // left over by a run that did not close properly
+            cacheDir.listFiles { f -> (f.name.startsWith("session") || f.name.startsWith("conv")) && f.lastModified() < System.currentTimeMillis() - 86_400_000 }
+                ?.forEach { it.deleteRecursively() }
+            return Files.createTempDirectory(cacheDir.toPath(), "session").toFile()
+        }
+
+        fun open(file: File): PdfSession = PdfSession(file, file, file.name)
+
         /** A PDF with no file yet (Save asks where). */
-        fun fromBytes(bytes: ByteArray, title: String): PdfSession = PdfSession(bytes, null, title)
-
-        fun load(bytes: ByteArray): PDDocument {
-            val d = PDDocument.load(bytes, "", null, null, MemoryUsageSetting.setupMainMemoryOnly())
-            if (d.isEncrypted) {
-                // opened with an empty user password: drop the protection so changes can be saved
-                d.isAllSecurityToBeRemoved = true
+        fun fromBytes(bytes: ByteArray, title: String): PdfSession {
+            val tmp = File.createTempFile("new", ".pdf", cacheDir)
+            tmp.writeBytes(bytes)
+            try {
+                return PdfSession(tmp, null, title)
+            } finally {
+                tmp.delete() // Linux: the open document keeps reading it
             }
+        }
+
+        private fun prepare(d: PDDocument): PDDocument {
+            // opened with an empty user password: drop the protection so changes can be saved
+            if (d.isEncrypted) d.isAllSecurityToBeRemoved = true
             return d
+        }
+
+        fun load(bytes: ByteArray): PDDocument =
+            prepare(PDDocument.load(bytes, "", null, null, MemoryUsageSetting.setupMainMemoryOnly()))
+
+        /** Reads [f] keeping only the parts in use in memory; scratch space goes to [tmpDir]. */
+        fun loadFile(f: File, tmpDir: File? = null): PDDocument {
+            val mem = MemoryUsageSetting.setupMixed(MEMORY)
+            if (tmpDir != null) mem.setTempDir(tmpDir)
+            return prepare(PDDocument.load(f, "", null, null, mem))
         }
 
         fun bytesOf(d: PDDocument): ByteArray = ByteArrayOutputStream().also { d.save(it) }.toByteArray()
@@ -58,19 +92,34 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
         fun merge(files: List<File>, out: File) {
             require(files.isNotEmpty()) { "No files to join" }
             val m = PDFMergerUtility()
-            val tmp = File(out.parentFile, ".${out.name}.part")
+            val tmp = File(out.absoluteFile.parentFile, ".${out.name}.part")
             m.destinationFileName = tmp.path
             files.forEach { m.addSource(it) }
-            m.mergeDocuments(MemoryUsageSetting.setupMainMemoryOnly())
+            m.mergeDocuments(MemoryUsageSetting.setupMixed(MEMORY))
             Files.move(tmp.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
+    private fun tempFile(name: String = "copy") = File(workDir, "${name}-${++tempCount}.pdf")
+
+    /** The document as it is now, in a new file of [workDir]. */
+    private fun snapshot(): File = tempFile("undo").also { doc.save(it) }
+
     // ---------------------------------------------------------------- overlays
 
     private fun step(docToo: Boolean) {
-        undo.addLast(Step(overlays, if (docToo) bytesOf(doc) else null, changed))
-        while (undo.size > UNDO_STEPS) undo.removeFirst()
+        undo.addLast(Step(overlays, if (docToo) snapshot() else null, changed))
+        trim()
+        clearRedo()
+    }
+
+    private fun trim() {
+        while (undo.size > UNDO_STEPS) undo.removeFirst().docFile?.delete()
+        while (undo.size > 1 && undo.sumOf { it.docFile?.length() ?: 0L } > UNDO_DISK) undo.removeFirst().docFile?.delete()
+    }
+
+    private fun clearRedo() {
+        redo.forEach { it.docFile?.delete() }
         redo.clear()
     }
 
@@ -110,19 +159,23 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
 
     fun undo() {
         val s = undo.removeLastOrNull() ?: return
-        redo.addLast(Step(overlays, if (s.docBytes != null) bytesOf(doc) else null, changed))
+        redo.addLast(Step(overlays, if (s.docFile != null) snapshot() else null, changed))
         restore(s)
     }
 
     fun redo() {
         val s = redo.removeLastOrNull() ?: return
-        undo.addLast(Step(overlays, if (s.docBytes != null) bytesOf(doc) else null, changed))
+        undo.addLast(Step(overlays, if (s.docFile != null) snapshot() else null, changed))
         restore(s)
     }
 
     private fun restore(s: Step) {
         overlays = s.overlays
-        if (s.docBytes != null) { replaceDoc(load(s.docBytes)); pagesVersion++ }
+        if (s.docFile != null) {
+            replaceDoc(loadFile(s.docFile, workDir))
+            s.docFile.delete() // Linux: the document keeps reading it
+            pagesVersion++
+        }
         changed = s.changed || undo.isNotEmpty()
         version++
     }
@@ -131,6 +184,14 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
         val old = doc
         doc = d
         old.close()
+    }
+
+    /** Writes the document out and reads it back: afterwards it owns everything it uses (fonts just added, imported pages). */
+    private fun reread() {
+        val f = tempFile("reread")
+        doc.save(f)
+        replaceDoc(loadFile(f, workDir))
+        f.delete()
     }
 
     // ---------------------------------------------------------------- pages
@@ -155,6 +216,7 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
         if (on.isNotEmpty()) {
             Flatten.apply(doc, on)
             overlays = overlays.filter { it.page !in set }
+            reread() // embeds the fonts now, so later saves do not embed them twice
         }
         for (p in set) {
             val page = doc.getPage(p)
@@ -187,23 +249,21 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
     /** Puts every page of [other] after page [after] (-1 = at the start, pageCount - 1 = at the end). */
     fun insertPdf(other: File, after: Int = pageCount - 1) {
         step(true)
-        val src = load(other.readBytes())
+        val src = loadFile(other, workDir)
         try {
             val n = src.numberOfPages
-            // importing through a merged copy keeps fonts and pictures of the other file
-            val tail = (after + 1 until pageCount).toList()
+            val hasTail = after + 1 < pageCount
+            val before = if (hasTail) doc.getPage(after + 1) else null
             val imported = ArrayList<org.apache.pdfbox.pdmodel.PDPage>()
             for (i in 0 until n) imported.add(doc.importPage(src.getPage(i)))
             // importPage adds at the end: move them into place
-            if (tail.isNotEmpty()) {
+            if (before != null) {
                 val pages = doc.pages
-                val before = doc.getPage(after + 1)
                 for (pg in imported) { pages.remove(pg); pages.insertBefore(pg, before) }
             }
             overlays = overlays.map { o -> if (o.page > after) o.onPage(o.page + n) else o }
-            // the pages refer to the other document's objects: save and read back to own them
-            val bytes = bytesOf(doc)
-            replaceDoc(load(bytes))
+            // the pages still refer to the other document: write and read back to own them
+            reread()
         } finally {
             src.close()
         }
@@ -212,31 +272,41 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
 
     /** Writes the pages in [pages] (0-based, in that order) with their overlays to a new PDF [out]. */
     fun extractPages(pages: List<Int>, out: File) {
-        val copy = load(flattened())
+        val keep = pages.filter { it in 0 until pageCount }
+        require(keep.isNotEmpty()) { "No pages chosen" }
+        val flat = tempFile("flat")
+        flattenedTo(flat)
         try {
-            val keep = pages.filter { it in 0 until copy.numberOfPages }
-            require(keep.isNotEmpty()) { "No pages chosen" }
-            val res = PDDocument()
-            try {
-                for (p in keep) res.importPage(copy.getPage(p))
-                val bytes = bytesOf(res)
-                writeSafely(out, bytes)
-            } finally { res.close() }
-        } finally { copy.close() }
+            loadFile(flat, workDir).use { copy ->
+                PDDocument(MemoryUsageSetting.setupMixed(MEMORY).setTempDir(workDir)).use { res ->
+                    for (p in keep) res.importPage(copy.getPage(p))
+                    val part = File(out.absoluteFile.parentFile, ".${out.name}.part")
+                    res.save(part)
+                    Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+        } finally { flat.delete() }
     }
 
     // ---------------------------------------------------------------- save
 
-    /** The document with every overlay written into its pages, as PDF bytes. The open document is not changed. */
-    fun flattened(): ByteArray {
-        if (overlays.isEmpty()) return bytesOf(doc)
-        val copy = load(bytesOf(doc))
+    /** Writes the document with every overlay in its pages to [out]. The open document is not changed. */
+    fun flattenedTo(out: File) {
+        if (overlays.isEmpty()) { doc.save(out); return }
+        val tmp = tempFile("flat")
         try {
-            Flatten.apply(copy, overlays)
-            return bytesOf(copy)
-        } finally {
-            copy.close()
-        }
+            doc.save(tmp)
+            loadFile(tmp, workDir).use { copy ->
+                Flatten.apply(copy, overlays)
+                copy.save(out)
+            }
+        } finally { tmp.delete() }
+    }
+
+    /** The document with every overlay in its pages, as PDF bytes (small documents and tests). */
+    fun flattened(): ByteArray {
+        val f = tempFile("flat")
+        try { flattenedTo(f); return f.readBytes() } finally { f.delete() }
     }
 
     /**
@@ -244,22 +314,31 @@ class PdfSession private constructor(bytes: ByteArray, file: File?, val title: S
      * the original is kept next to it as `name.pdf.bak`. Afterwards the overlays are part of the pages.
      */
     fun save(target: File? = null, keepBackup: Boolean = true) {
-        val out = target ?: file ?: throw IllegalStateException("No file yet: use Save As")
-        val bytes = flattened()
+        val out = (target ?: file ?: throw IllegalStateException("No file yet: use Save As")).absoluteFile
+        val part = File(out.parentFile, ".${out.name}.part")
+        try {
+            flattenedTo(part)
+        } catch (e: Exception) {
+            part.delete(); throw e
+        }
         if (keepBackup && out.isFile) {
             val bak = File(out.path + ".bak")
             if (!bak.exists()) Files.copy(out.toPath(), bak.toPath())
         }
-        writeSafely(out, bytes)
-        replaceDoc(load(bytes))
+        Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        replaceDoc(loadFile(out, workDir))
         file = out
         overlays = emptyList()
-        undo.clear(); redo.clear()
+        undo.forEach { it.docFile?.delete() }
+        undo.clear(); clearRedo()
         changed = false
         version++; pagesVersion++
     }
 
-    fun close() = doc.close()
+    fun close() {
+        doc.close()
+        workDir.deleteRecursively()
+    }
 }
 
 /** Writes [bytes] to a temporary file next to [out], then puts it in place, so a failed write leaves the old file whole. */
